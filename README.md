@@ -41,7 +41,7 @@ step):
 
 ```bash
 npm install gitlab:zkas-group/zkas-sdk
-# or pin a tag/commit:  npm install gitlab:zkas-group/zkas-sdk#v0.2.0
+# or pin a tag/commit:  npm install gitlab:zkas-group/zkas-sdk#v0.3.0
 ```
 
 > The `@zkas/sdk` npm package is not published to the public registry yet, so
