@@ -35,17 +35,25 @@ Two properties are enforced by the signer, not by policy documents:
 
 ## Install
 
-Install straight from the public GitLab repo (builds `dist/` on install — the
-repo ships TypeScript source, `dist/` is produced by the package's `prepare`
-step):
-
 ```bash
-npm install gitlab:zkas-group/zkas-sdk
-# or pin a tag/commit:  npm install gitlab:zkas-group/zkas-sdk#v0.3.0
+npm install @zkas/sdk
 ```
 
-> The `@zkas/sdk` npm package is not published to the public registry yet, so
-> `npm install @zkas/sdk` will 404. Use the GitLab install above until it lands.
+Source: [zkas.info/code/sdk](https://zkas.info/code/sdk) (Radicle, canonical). The GitHub and
+GitLab copies are mirrors and can lag behind it; the npm package's `gitHead` names the Radicle
+commit it was built from.
+
+## Versions and support
+
+- **SemVer.** Before 1.0, a minor version (0.x → 0.y) may change the API and a patch version
+  does not. Every change that can break a caller is listed under **Breaking** in
+  [CHANGELOG.md](./CHANGELOG.md).
+- **Bug reports** from any build are welcome: name the SDK version, the signer commit you
+  pinned and the daemon you talked to. If a problem does not reproduce on released versions,
+  we will ask you to try one.
+- **The hosted daemon** (`https://wallet.zkas.info/daemon/`) is best effort, with no SLA. What
+  it stores and logs, its limits, and how to delete a wallet from it are in the wallet repo's
+  [docs/INTEGRATION.md](https://zkas.info/code/wallet) (*The hosted daemon*).
 
 ## Send a payment (hosted, non-custodial)
 
