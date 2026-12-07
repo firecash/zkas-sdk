@@ -14,6 +14,9 @@ import type {
   SendResult,
   DepositPage,
   RequestStatus,
+  DeleteResult,
+  ScanReceipt,
+  ScanReceiptAdopted,
 } from "./types.js";
 
 /**
@@ -106,8 +109,13 @@ export class ZKasClient {
     return this.#request<WalletStatus>("GET", "/api/status");
   }
 
-  async balance(): Promise<WalletBalance> {
-    return this.#request<WalletBalance>("GET", "/api/wallet/balance");
+  /**
+   * The wallet's total (`balance_sompi`). Spendable, maturing and arriving amounts are on
+   * {@link status}; read them with {@link balanceView}. `notes: true` also lists every owned
+   * note, which on a miner's wallet is megabytes: ask for it only when you need it.
+   */
+  async balance(options: { notes?: boolean } = {}): Promise<WalletBalance> {
+    return this.#request<WalletBalance>("GET", options.notes ? "/api/wallet/balance?notes=1" : "/api/wallet/balance");
   }
 
   /** Chain-derived history (survives seed restores, unlike device-local lists). */
@@ -150,6 +158,48 @@ export class ZKasClient {
    */
   async rescan(force = false): Promise<{ rescanning: boolean }> {
     return this.#request<{ rescanning: boolean }>("POST", "/api/wallet/rescan", force ? { force } : {});
+  }
+
+  /**
+   * Remove this wallet from the daemon: its key file, scan checkpoint, history and every file
+   * derived from them. Call it when the user removes the wallet from your app, on every daemon
+   * the wallet was registered with. The viewing key is the proof of ownership: a token alone
+   * cannot delete a wallet.
+   *
+   * Refusals arrive as {@link ZKasSdkError} with the HTTP status: 403 the key is not this
+   * wallet's; 404 no wallet under this token (already gone: treat as done); 409 a payment from
+   * this wallet is being prepared (retry shortly), or a custodial seed wallet without
+   * `seedBackedUp`. `seedBackedUp` matters only to a daemon that holds the seed.
+   */
+  async deleteWallet(fvkHex: string, options: { seedBackedUp?: boolean } = {}): Promise<DeleteResult> {
+    if (this.#walletToken === undefined) {
+      throw new RangeError("deleteWallet needs the client's walletToken: the daemon refuses a delete without an explicit token");
+    }
+    return this.#request<DeleteResult>("POST", "/api/wallet/delete", {
+      fvk_hex: fvkHex,
+      ...(options.seedBackedUp ? { seed_backed_up: true } : {}),
+    });
+  }
+
+  /**
+   * Export this wallet's scan as a receipt (notes and witnesses, no keys, no nullifiers), to
+   * move the wallet to another daemon without a rescan. 409 while a payment from the wallet is
+   * still settling: export again once it is confirmed.
+   */
+  async exportScanReceipt(): Promise<ScanReceipt> {
+    return this.#request<ScanReceipt>("GET", "/api/wallet/scan-receipt");
+  }
+
+  /**
+   * Adopt a receipt from {@link exportScanReceipt} into the same wallet registered on THIS daemon
+   * (register it with `watch` first). The daemon checks every note against the node's tree at
+   * the block the receipt resumes from. 409 when this wallet has already scanned past the
+   * receipt (final: keep scanning) or a payment is still settling (retry later); 400 when the
+   * receipt belongs to another key or chain; 502 when the node cannot place it yet (retry).
+   */
+  async importScanReceipt(receipt: string | ScanReceipt): Promise<ScanReceiptAdopted> {
+    const hex = typeof receipt === "string" ? receipt : receipt.receipt;
+    return this.#request<ScanReceiptAdopted>("POST", "/api/wallet/scan-receipt", { receipt: hex });
   }
 
   // ---- payments ------------------------------------------------------------
@@ -314,6 +364,43 @@ export class ZKasClient {
     }
     return value as T;
   }
+}
+
+/** A wallet's amounts from {@link WalletStatus}, as exact integers of sompi. */
+export interface BalanceView {
+  /** Settled on chain: `spendable + maturing`. */
+  total: bigint;
+  /** Usable by a payment now. */
+  spendable: bigint;
+  /** Settled, not yet spendable (about 10 minutes after it was mined). */
+  maturing: bigint;
+  /** Arriving: paid to this wallet, not settled yet (or above where a behind wallet has scanned).
+   * Not in `total`, never spendable. */
+  arriving: bigint;
+  /** Leaving: paid out of this wallet, not settled yet. Informational; do not subtract it. */
+  leaving: bigint;
+  /** Change owed back by this wallet's own send in flight. Not in `total`, not spendable. */
+  change: bigint;
+  /** What the reference wallet shows as the headline: `total + arriving + change`. */
+  shown: bigint;
+}
+
+/**
+ * Read a status's amounts as bigints. A field an older daemon does not send is 0, except
+ * `spendable`, which is then the whole total (that daemon did not tell them apart).
+ */
+export function balanceView(status: WalletStatus): BalanceView {
+  const n = (v: string | undefined): bigint => {
+    if (v === undefined || !/^\d+$/.test(v)) return 0n;
+    return BigInt(v);
+  };
+  const total = n(status.balance_sompi);
+  const spendable = status.spendable_sompi === undefined ? total : n(status.spendable_sompi);
+  const maturing = status.maturing_sompi === undefined ? total - spendable : n(status.maturing_sompi);
+  const arriving = n(status.pending_in_sompi);
+  const leaving = n(status.pending_out_sompi);
+  const change = n(status.pending_change_sompi);
+  return { total, spendable, maturing, arriving, leaving, change, shown: total + arriving + change };
 }
 
 /** The effective per-transaction fee ceiling of a request: the caller's ceiling

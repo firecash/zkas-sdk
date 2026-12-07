@@ -4,6 +4,30 @@
 change the API and a patch version does not; every change that can break a caller is listed
 under **Breaking**.
 
+## 0.4.0 (2026-12-07)
+
+For ZKas wallet daemons of rc34 (zkas-rusty `rc34-fixes`) and earlier; every new field is
+optional, so this version also reads older daemons.
+
+**Breaking** (types only; no call changed shape)
+- `WalletBalance.notes` is optional. Current daemons, the hosted one included, send the note list only when
+  asked (`balance({ notes: true })`); the type said it was always there.
+
+**Added**
+- `deleteWallet(fvkHex, { seedBackedUp? })`: `POST /api/wallet/delete`. Removes the wallet and
+  everything derived from it from that daemon; the viewing key proves ownership. Needs the
+  client's `walletToken`.
+- `exportScanReceipt()` / `importScanReceipt(receipt)`: `GET`/`POST /api/wallet/scan-receipt`, to
+  move a wallet between daemons without rescanning.
+- `balanceView(status)`: the status amounts as bigints: `total`, `spendable`, `maturing`,
+  `arriving` (`pending_in_sompi`), `leaving` (`pending_out_sompi`), `change`
+  (`pending_change_sompi`) and `shown`, the headline the reference wallet shows.
+- `WalletStatus`: `pending_in_sompi`, `pending_out_sompi`, `pending_change_sompi`, `spend_ready`,
+  `blocks_behind`, `loading`, `loading_reason`, `history_from_daa`, `watch_only`,
+  `private_sends`, `birthday`, `warming_pct`, `warming_eta_secs`, `engine_syncing`, and
+  `chain_files` (`ChainFilesStats`, with rc34's `tail_pieces_loaded` and `tail_pages`).
+- `WalletBalance`: `missing_history`, `note_count`; `balance({ notes: true })`.
+
 ## 0.3.0 (2026-11-27)
 
 **Breaking**

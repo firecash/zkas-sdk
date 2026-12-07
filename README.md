@@ -4,8 +4,9 @@ Build on ZKas — the shielded-by-default Kaspa fork — without reimplementing 
 cryptography. This repository is the developer-facing home of the SDK:
 
 - **`@zkas/sdk`** (this package): typed TypeScript client for hosted
-  non-custodial wallets — status, watch-only registration, balance, history,
-  and the full verified send flow (prepare → verify on-device → sign → submit),
+  non-custodial wallets — status, watch-only registration, balance (including
+  arriving money), history, deletion, moving a scan between daemons, and the
+  full verified send flow (prepare → verify on-device → sign → submit),
   with automatic multi-transaction chunking and progress events.
 - **Rust crates** (`zkas-sdk`, `zkas-signer`, `zkas-wallet-engine`): the
   canonical implementation, developed inside the node workspace at
@@ -93,6 +94,48 @@ if (status.missing_history) {
   // The node serving this wallet has pruned part of its history: the balance
   // is a LOWER BOUND. Show it. Do not rescan through this node.
 }
+```
+
+## Show arriving money
+
+`/api/status` carries every amount; `balanceView()` reads them as exact bigints. Money paid to
+the wallet shows as `arriving` seconds after it is mined, also while the wallet is still
+catching up (rc34 daemons look at the newest blocks above where the scan is). It is never
+spendable and never part of `total` until the scan settles it.
+
+```ts
+import { balanceView } from "@zkas/sdk";
+
+const status = await client.status();
+const v = balanceView(status);
+showHeadline(v.shown);                       // total + arriving + change, as the reference wallet does
+showSpendable(v.spendable);                  // the most a payment can use now
+if (v.arriving > 0n) showLine(`${zkas(v.arriving)} ZKAS arriving`);
+if (v.maturing > 0n) showLine(`${zkas(v.maturing)} ZKAS spendable in about 10 minutes`);
+enableSend(status.spend_ready === true);     // not `synced`
+```
+
+## Delete on removal
+
+When the user removes a wallet from your app, delete it from every daemon it was registered
+with. The viewing key proves ownership; the token alone cannot delete.
+
+```ts
+try {
+  await client.deleteWallet(fvkHex);         // { deleted: true, files: N }
+} catch (e) {
+  if (e instanceof ZKasSdkError && e.status === 404) { /* already gone */ }
+  else if (e instanceof ZKasSdkError && e.status === 409) { /* a payment is being prepared: retry shortly */ }
+  else throw e;                              // say so to the user; remove locally anyway if they insist
+}
+```
+
+## Move a wallet between daemons without a rescan
+
+```ts
+const receipt = await from.exportScanReceipt();   // notes and witnesses; no keys, no nullifiers
+await to.watch(fvkHex, birthdayDaa);
+await to.importScanReceipt(receipt);              // checked against the node's tree; 409 if `to` already scanned further
 ```
 
 ## Crediting deposits and settling withdrawals (exchanges)

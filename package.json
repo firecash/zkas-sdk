@@ -1,6 +1,6 @@
 {
   "name": "@zkas/sdk",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "TypeScript SDK for ZKas shielded wallets",
   "type": "module",
   "main": "dist/index.js",

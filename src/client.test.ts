@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DEFAULT_MAX_FEE_SOMPI, SubmitOutcomeUnknownError, ZKasClient, ZKasSdkError, maxFeeOf } from "./client.js";
+import { DEFAULT_MAX_FEE_SOMPI, SubmitOutcomeUnknownError, ZKasClient, ZKasSdkError, balanceView, maxFeeOf } from "./client.js";
 import type { PaymentSigner } from "./signer.js";
-import type { DeviceSignature, PrepareResponse, PreparedPaymentEnvelope } from "./types.js";
+import type { DeviceSignature, PrepareResponse, PreparedPaymentEnvelope, WalletStatus } from "./types.js";
 
 const RECIPIENT = "zkas:qqtestrecipient";
 
@@ -235,4 +235,78 @@ test("the deposit journal is paged by sequence number and a request's fate is as
   const r = await client.requestStatus("w/1");
   assert.equal(r.transactions?.[0]?.state, "landed");
   assert.ok(seen[1]?.endsWith("/api/wallet/requests/w%2F1"), "the id is URL-encoded");
+});
+
+/** A fake daemon that records each request and answers from `routes` by "METHOD path". */
+function recordingDaemon(routes: Record<string, () => Response>) {
+  const seen: { method: string; path: string; token: string | null; body: unknown }[] = [];
+  const fetch = (async (url: unknown, init?: { method?: string; headers?: Headers; body?: unknown }) => {
+    const path = String(url).replace(/^http:\/\/[^/]+/, "");
+    const method = init?.method ?? "GET";
+    seen.push({ method, path, token: init?.headers?.get("x-wallet-token") ?? null, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) });
+    const route = routes[`${method} ${path}`];
+    return route ? route() : new Response(JSON.stringify({ error: "no such route" }), { status: 404 });
+  }) as unknown as typeof globalThis.fetch;
+  return { fetch, seen };
+}
+
+test("deleteWallet posts the viewing key with the wallet's token, and refusals keep their status", async () => {
+  const d = recordingDaemon({ "POST /api/wallet/delete": () => json({ deleted: true, files: 7 }) });
+  const client = new ZKasClient({ baseUrl: "http://daemon", walletToken: "tok-1", network: "mainnet", fetch: d.fetch });
+  const r = await client.deleteWallet("ab".repeat(96));
+  assert.deepEqual(r, { deleted: true, files: 7 });
+  assert.deepEqual(d.seen[0], { method: "POST", path: "/api/wallet/delete", token: "tok-1", body: { fvk_hex: "ab".repeat(96) } });
+  await client.deleteWallet("ab".repeat(96), { seedBackedUp: true });
+  assert.deepEqual(d.seen[1]?.body, { fvk_hex: "ab".repeat(96), seed_backed_up: true });
+
+  const refusing = recordingDaemon({ "POST /api/wallet/delete": () => json({ error: "fvk_hex is not this wallet's viewing key; nothing was deleted" }, 403) });
+  const other = new ZKasClient({ baseUrl: "http://daemon", walletToken: "tok-1", network: "mainnet", fetch: refusing.fetch });
+  const e = await other.deleteWallet("cd".repeat(96)).catch((x) => x);
+  assert.ok(e instanceof ZKasSdkError && e.status === 403 && /not this wallet's viewing key/.test(e.message));
+
+  const tokenless = new ZKasClient({ baseUrl: "http://daemon", network: "mainnet", fetch: d.fetch });
+  await assert.rejects(tokenless.deleteWallet("ab".repeat(96)), RangeError);
+  assert.equal(d.seen.length, 2, "nothing is sent without a token");
+});
+
+test("a scan receipt is exported from one daemon and adopted by another", async () => {
+  const receipt = { receipt: "beef", bytes: 2, notes: 1, scannedDaa: 9000, anchorLeaves: 42, lowBlock: "aa" };
+  const from = recordingDaemon({ "GET /api/wallet/scan-receipt": () => json(receipt) });
+  const to = recordingDaemon({ "POST /api/wallet/scan-receipt": () => json({ adopted: true, notes: 1, balanceSompi: "5", scannedDaa: 9000, anchorLeaves: 42 }) });
+  const a = new ZKasClient({ baseUrl: "http://a", walletToken: "t", network: "mainnet", fetch: from.fetch });
+  const b = new ZKasClient({ baseUrl: "http://b", walletToken: "t", network: "mainnet", fetch: to.fetch });
+  const got = await a.exportScanReceipt();
+  const adopted = await b.importScanReceipt(got);
+  assert.equal(adopted.adopted, true);
+  assert.deepEqual(to.seen[0]?.body, { receipt: "beef" });
+});
+
+test("balance asks for the note list only when told to", async () => {
+  const d = recordingDaemon({
+    "GET /api/wallet/balance": () => json({ balance_sompi: "5", synced: true, scanned_blocks: 1, chain_len: 1, note_count: 1, updated_unix: 0, error: null }),
+    "GET /api/wallet/balance?notes=1": () => json({ balance_sompi: "5", synced: true, scanned_blocks: 1, chain_len: 1, notes: [{ position: 3, value: 5 }], note_count: 1, updated_unix: 0, error: null }),
+  });
+  const client = new ZKasClient({ baseUrl: "http://daemon", walletToken: "t", network: "mainnet", fetch: d.fetch });
+  assert.equal((await client.balance()).notes, undefined);
+  assert.equal((await client.balance({ notes: true })).notes?.length, 1);
+});
+
+test("balanceView reads arriving money apart from what can be spent", () => {
+  const base: WalletStatus = {
+    has_wallet: true, address: "zkas:x", network: "mainnet", node_connected: true, daa_score: 100, synced: false,
+    scanned_blocks: 50, chain_len: 100, balance_sompi: "1000", note_count: 2, updated_unix: 0, error: null,
+  };
+  const v = balanceView({
+    ...base,
+    spendable_sompi: "700", maturing_sompi: "300",
+    pending_in_sompi: "1250000000", pending_out_sompi: "40", pending_change_sompi: "60",
+  });
+  assert.deepEqual(v, { total: 1000n, spendable: 700n, maturing: 300n, arriving: 1_250_000_000n, leaving: 40n, change: 60n, shown: 1_250_001_060n });
+  // An older daemon without the split: everything it holds is spendable, nothing is arriving.
+  const old = balanceView(base);
+  assert.equal(old.spendable, 1000n);
+  assert.equal(old.maturing, 0n);
+  assert.equal(old.arriving, 0n);
+  // Amounts above 2^53 stay exact.
+  assert.equal(balanceView({ ...base, balance_sompi: "9007199254740993", spendable_sompi: "9007199254740993" }).total, 9007199254740993n);
 });
