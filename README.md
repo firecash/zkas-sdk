@@ -81,6 +81,11 @@ const result = await client.send(signer, {
 console.log(result.txids, result.feeSompi);
 ```
 
+`send()` calls your `verifyAndSignPayment` with the payment's memo as a ninth argument (""
+for none). Hand it to the signer's `verify_and_sign_payment_with_memo`, which also checks the
+recipient's note: one the recipient could not decrypt, or one with another memo, is refused. A
+wrapper that drops the argument signs without that check.
+
 A fragmented wallet (many small notes) is paid across several standard
 transactions automatically; each chunk is independently verified and signed,
 and the loop holds the daemon to the exact requested total.
