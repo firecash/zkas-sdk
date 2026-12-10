@@ -82,9 +82,9 @@ console.log(result.txids, result.feeSompi);
 ```
 
 `send()` calls your `verifyAndSignPayment` with the payment's memo as a ninth argument (""
-for none). Hand it to the signer's `verify_and_sign_payment_with_memo`, which also checks the
-recipient's note: one the recipient could not decrypt, or one with another memo, is refused. A
-wrapper that drops the argument signs without that check.
+for none). If your signer build has `verify_and_sign_payment_with_memo`, hand the memo to it: it
+also checks the recipient's note, and refuses one the recipient could not decrypt or one with
+another memo. A wrapper that drops the argument signs without that check.
 
 A fragmented wallet (many small notes) is paid across several standard
 transactions automatically; each chunk is independently verified and signed,
@@ -142,6 +142,9 @@ const receipt = await from.exportScanReceipt();   // notes and witnesses; no key
 await to.watch(fvkHex, birthdayDaa);
 await to.importScanReceipt(receipt);              // checked against the node's tree; 409 if `to` already scanned further
 ```
+
+A receipt is about 2.4 KB per note. A daemon or proxy with a smaller request-body limit refuses a
+large one with 413; the wallet still works there, it just scans from its birthday instead.
 
 ## Crediting deposits and settling withdrawals (exchanges)
 

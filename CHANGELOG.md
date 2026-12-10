@@ -4,7 +4,7 @@
 change the API and a patch version does not; every change that can break a caller is listed
 under **Breaking**.
 
-## 0.4.0 (2026-12-07)
+## 0.4.0 (2026-12-10)
 
 For ZKas wallet daemons of rc34 (zkas-rusty `rc34-fixes`) and earlier; every new field is
 optional, so this version also reads older daemons.
