@@ -27,6 +27,11 @@ optional, so this version also reads older daemons.
   `private_sends`, `birthday`, `warming_pct`, `warming_eta_secs`, `engine_syncing`, and
   `chain_files` (`ChainFilesStats`, with rc34's `tail_pieces_loaded` and `tail_pages`).
 - `WalletBalance`: `missing_history`, `note_count`; `balance({ notes: true })`.
+- `send()` hands the signer the payment's memo (`PaymentSigner.verifyAndSign({ memo })`, exactly
+  what `prepare` sent; "" for none), and `wasmPaymentSigner` passes it on as the wrapper's ninth
+  argument. A signer built on zkas-signer's `verify_and_sign_payment_with_memo` then refuses a
+  bundle whose recipient note the recipient would never decrypt, or that carries another memo.
+  Signers that ignore it behave as before.
 
 ## 0.3.0 (2026-11-27)
 

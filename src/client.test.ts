@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { DEFAULT_MAX_FEE_SOMPI, SubmitOutcomeUnknownError, ZKasClient, ZKasSdkError, balanceView, maxFeeOf } from "./client.js";
-import type { PaymentSigner } from "./signer.js";
+import { wasmPaymentSigner, type PaymentSigner } from "./signer.js";
 import type { DeviceSignature, PrepareResponse, PreparedPaymentEnvelope, WalletStatus } from "./types.js";
 
 const RECIPIENT = "zkas:qqtestrecipient";
@@ -68,11 +68,12 @@ function fakeDaemon(chunks: { amount: bigint; fee: bigint; remaining: bigint }[]
   return { fetch, submitted };
 }
 
-function signerStub(log: { maxFees: bigint[] }): PaymentSigner {
+function signerStub(log: { maxFees: bigint[]; memos?: (string | undefined)[] }): PaymentSigner {
   return {
     fullViewingKeyHex: async () => "ff".repeat(96),
-    verifyAndSign: async ({ maxFeeSompi }) => {
+    verifyAndSign: async ({ maxFeeSompi, memo }) => {
       log.maxFees.push(maxFeeSompi);
+      log.memos?.push(memo);
       return [{ index: 0, sig: "aa".repeat(64) }] satisfies DeviceSignature[];
     },
   };
@@ -90,6 +91,36 @@ test("single-transaction send verifies with the default fee ceiling", async () =
   assert.equal(result.amountSompi, 5_000_000_000n);
   assert.equal(result.feeSompi, 3_000_000n);
   assert.deepEqual(log.maxFees, [DEFAULT_MAX_FEE_SOMPI]);
+});
+
+test("every part is verified against the memo the payment was prepared with", async () => {
+  // The signer re-encrypts the recipient's note with this memo: it must be what prepare sent.
+  const daemon = fakeDaemon([
+    { amount: 6_000_000_000n, fee: 4_400_000n, remaining: 4_000_000_000n },
+    { amount: 4_000_000_000n, fee: 3_000_000n, remaining: 0n },
+  ]);
+  const log = { maxFees: [] as bigint[], memos: [] as (string | undefined)[] };
+  await client(daemon.fetch).send(signerStub(log), { to: RECIPIENT, amountSompi: 10_000_000_000n, memo: " order 7" });
+  assert.deepEqual(log.memos, [" order 7", " order 7"]);
+  const plain = fakeDaemon([{ amount: 5_000_000_000n, fee: 3_000_000n, remaining: 0n }]);
+  const none = { maxFees: [] as bigint[], memos: [] as (string | undefined)[] };
+  await client(plain.fetch).send(signerStub(none), { to: RECIPIENT, amountSompi: 5_000_000_000n });
+  assert.deepEqual(none.memos, [""]);
+});
+
+test("the WASM signer adapter hands the memo to the wrapper", async () => {
+  const calls: unknown[][] = [];
+  const signer = wasmPaymentSigner({
+    seedHex: "ab".repeat(32),
+    fvkHex: async () => "ff".repeat(96),
+    verifyAndSignPayment: async (...args: unknown[]) => {
+      calls.push(args);
+      return [];
+    },
+  });
+  const prepared = { bundle_hex: "aa", disclosure: [], spend_auth: [] } as unknown as PrepareResponse;
+  await signer.verifyAndSign({ network: "mainnet", recipient: RECIPIENT, amountSompi: 1n, maxFeeSompi: 2n, memo: "hi", prepared });
+  assert.equal(calls[0]?.[8], "hi");
 });
 
 test("a fragmented wallet pays across chunks until nothing remains", async () => {

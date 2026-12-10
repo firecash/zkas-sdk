@@ -13,6 +13,12 @@ export interface PaymentSigner {
      * never trust a fee figure reported by the prover.
      */
     maxFeeSompi: bigint;
+    /**
+     * The memo the payment was prepared with, exactly as sent to `prepare` ("" for none). A
+     * signer that takes it rebuilds the recipient's encrypted note and refuses a bundle whose
+     * ciphertext the recipient would never decrypt, or that carries another memo.
+     */
+    memo?: string;
     prepared: PrepareResponse;
   }): Promise<DeviceSignature[]>;
 }
@@ -30,11 +36,13 @@ export function wasmPaymentSigner(input: {
     bundleHex: string,
     disclosureJson: string,
     alphasJson: string,
+    /** The wallet app's wrapper checks the recipient's note against it (signer `verify_and_sign_payment_with_memo`). */
+    memo?: string,
   ): Promise<DeviceSignature[]>;
 }): PaymentSigner {
   return {
     fullViewingKeyHex: () => input.fvkHex(input.seedHex),
-    verifyAndSign: ({ network, recipient, amountSompi, maxFeeSompi, prepared }) =>
+    verifyAndSign: ({ network, recipient, amountSompi, maxFeeSompi, memo, prepared }) =>
       input.verifyAndSignPayment(
         input.seedHex,
         network,
@@ -44,6 +52,7 @@ export function wasmPaymentSigner(input: {
         prepared.bundle_hex,
         JSON.stringify(prepared.disclosure),
         JSON.stringify(prepared.spend_auth),
+        memo,
       ),
   };
 }

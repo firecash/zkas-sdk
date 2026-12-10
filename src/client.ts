@@ -283,6 +283,8 @@ export class ZKasClient {
         recipient: request.to.trim(),
         amountSompi: amount,
         maxFeeSompi: maxFee,
+        // Exactly what `prepare` sent, so the signer can check the recipient's note carries it.
+        memo: request.memo ?? "",
         prepared,
       });
 
